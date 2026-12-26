@@ -10,9 +10,13 @@ A small system monitor for Windows 11, written in [Blood](https://blood-lang.org
 |---|---|
 | Rates, percentages, history, layout | Unit tests |
 | Win32 declarations | Compared with the Windows headers by a C++ compiler |
-| Starting, reading the sensors, memory, idle CPU, closing | On a Windows Server runner for every change |
+| Starting, the strip, the popup, reading the sensors, memory, idle CPU, closing | On a Windows Server 2025 runner for every change |
 
-**Not checked yet:** the strip and popup on a real Windows 11 taskbar, readings from a real graphics card, screen scaling, light mode, and "Start with Windows".
+**Not checked yet:** Windows 11 itself, readings from a real graphics card, scaled screens, the dark taskbar, full-screen apps, and "Start with Windows".
+
+On that runner, after a minute of idling, it used 8.2 MB of private memory and 0.08% of one processor core.
+
+**Known limit:** on a narrow screen, or with many apps open, the strip covers taskbar buttons.
 
 There is no download yet. Each [workflow run](../../actions) keeps an unsigned build for 14 days.
 
@@ -33,6 +37,8 @@ Temperatures and fans are left out, because reading them needs a driver.
 Windows 11 has no supported way to put text in the taskbar. Bloodstats places its own window over the free space left of the tray icons, and hides it during full-screen apps. A tray icon shows CPU and memory as two bars.
 
 ## Build
+
+The program needs Microsoft's Visual C++ runtime, which many PCs already have.
 
 On Windows, with [Blood 0.0.23](https://github.com/anomalyco/blood), LLVM and the Visual Studio C++ build tools:
 

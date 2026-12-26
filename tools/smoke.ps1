@@ -1,6 +1,6 @@
 <#
-Starts the monitor, checks that its windows exist, measures it while idle, and closes it.
-Prints private memory, CPU time and handle growth. Fails when a limit in DESIGN.md is broken.
+Starts the monitor, measures it while idle, opens and closes its popup, and quits it.
+Prints private memory, CPU time and handle growth, and fails above the limits at the end.
 #>
 param(
     [Parameter(Mandatory)] [string]$Exe,
@@ -12,9 +12,12 @@ $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+public struct Rect { public int Left, Top, Right, Bottom; }
 public static class Win {
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
 }
 '@
@@ -44,15 +47,30 @@ $before, $after | Format-Table | Out-String | Write-Host
 $cpuPercent = ($after.CpuMs - $before.CpuMs) / ($Seconds * 10)
 Write-Host ('CPU: {0:N3}% of one core' -f $cpuPercent)
 
+# A click on the strip opens the popup, and a second one closes it.
+$popup = [Win]::FindWindow('Bloodstats', 'Bloodstats details')
+if ($popup -eq [IntPtr]::Zero -or [Win]::IsWindowVisible($popup)) { throw 'The popup should exist and be hidden' }
+$null = [Win]::PostMessage($strip, 0x0202, [IntPtr]::Zero, [IntPtr]::Zero)
+Start-Sleep 5
+if (-not [Win]::IsWindowVisible($popup)) { throw 'A click did not open the popup' }
+
 if ($Screenshot) {
     try {
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        # Only the corner with the strip and the popup, not whatever else is on the screen.
+        $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $area = New-Object System.Drawing.Rectangle ($screen.Right - 520), ($screen.Bottom - 48), 520, 48
+        $below = New-Object Rect
+        if ([Win]::GetWindowRect($popup, [ref]$below)) { $area = [System.Drawing.Rectangle]::FromLTRB($below.Left, $below.Top, $below.Right, $screen.Bottom) }
         $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
         [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
         $image.Save((Join-Path (Get-Location) $Screenshot))
     } catch { Write-Warning "No screenshot: $_" }
 }
+
+$null = [Win]::PostMessage($strip, 0x0202, [IntPtr]::Zero, [IntPtr]::Zero)
+Start-Sleep 1
+if ([Win]::IsWindowVisible($popup)) { throw 'A second click did not close the popup' }
 
 # WM_CLOSE asks the app to quit the way Windows would.
 $null = [Win]::PostMessage($strip, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
