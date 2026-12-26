@@ -11,7 +11,9 @@ mkdir -p "$dir/winlib" "$dir/mingw-w64"
 
 cd "$dir/winlib"
 curl -fsSL -A 'bloodstats build check' "https://static.crates.io/crates/windows_x86_64_msvc/windows_x86_64_msvc-$version.crate" -o c.tgz
-echo "$sum  c.tgz" | shasum -a 256 -c -
+# Linux and Git for Windows have sha256sum; a Mac has shasum.
+if command -v sha256sum >/dev/null; then check=sha256sum; else check='shasum -a 256'; fi
+echo "$sum  c.tgz" | $check -c -
 tar -xzf c.tgz
 
 cd "$dir/mingw-w64"

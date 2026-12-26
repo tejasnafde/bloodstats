@@ -49,10 +49,10 @@ jobs:
           blood test; if ($LASTEXITCODE) { exit 1 }
 
       - name: Compare the Win32 declarations with the Windows headers
+        shell: bash
         run: |
-          bash tools/fetch-reference.sh
+          tools/fetch-reference.sh
           python tools/check-win32.py reference/mingw-w64/mingw-w64-headers clang++
-          exit $LASTEXITCODE
 
       - name: Build
         run: |

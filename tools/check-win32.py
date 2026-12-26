@@ -82,7 +82,7 @@ def layout(fields):
 
 
 def struct_checks():
-    source = (ROOT / "lib/winapi/types.blood").read_text()
+    source = (ROOT / "lib/winapi/types.blood").read_text(encoding="utf-8")
     found = dict(re.findall(r"pub struct (\w+) \{(.*?)\n?\}", source, flags=re.S))
     assert found.keys() == STRUCTS.keys(), f"structs without a check: {found.keys() ^ STRUCTS.keys()}"
     for name, (win, win_fields) in STRUCTS.items():
@@ -97,7 +97,7 @@ def struct_checks():
 
 
 def constant_checks():
-    source = "".join(p.read_text() for p in (ROOT / "lib/winapi").glob("*.blood"))
+    source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "lib/winapi").glob("*.blood"))
     named = {k: int(v.replace("_", ""), 0) for k, v in re.findall(r"const (\w+): u\d+ = (\w+)", source)}
     for expression, value in CONSTANTS.items():
         value = named[value] if isinstance(value, str) else value
@@ -105,7 +105,7 @@ def constant_checks():
 
 
 def function_checks():
-    source = (ROOT / "lib/winapi/sys.blood").read_text()
+    source = (ROOT / "lib/winapi/sys.blood").read_text(encoding="utf-8")
     for params, result, symbol in re.findall(r"^    fn \w+\((.*?)\)(?: -> (\w+))? = \"(\w+)\";", source, flags=re.M):
         sizes = [SIZES[result] if result else 0]
         for param in filter(None, re.split(r", (?=@ptr|mut |\w+:)", params)):
@@ -147,9 +147,9 @@ def main():
         tmp = pathlib.Path(tmp)
         # The only generated headers. The C runtime version is the one Windows 10 and 11 ship (UCRT).
         for template in [HEADERS / "crt/_mingw.h.in", *(HEADERS / "include").glob("*.in"), *(HEADERS / "crt/sdks").glob("*.in")]:
-            text = template.read_text().replace("@DEFAULT_MSVCRT_VERSION@", "0xE00")
+            text = template.read_text(encoding="utf-8").replace("@DEFAULT_MSVCRT_VERSION@", "0xE00")
             text = re.sub(r"@\w+@", "", text)
-            (tmp / template.name.removesuffix(".in")).write_text(text)
+            (tmp / template.name.removesuffix(".in")).write_text(text, encoding="utf-8")
         # Two C++ library headers, so no C++ library is needed.
         (tmp / "cstddef").write_text("#include <stddef.h>\n")
         (tmp / "initializer_list").write_text(
