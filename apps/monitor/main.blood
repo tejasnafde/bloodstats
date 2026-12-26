@@ -2,6 +2,7 @@
 namespace monitor
 
 const NAME: str = "Bloodstats"
+const SAMPLE_TIMER: u64 = 1
 const TICK_MS: u32 = 2000
 /// How far Windows may delay a tick to group it with other wake-ups.
 const TICK_SLACK_MS: u32 = 500
@@ -43,12 +44,13 @@ fn run() -> u8 needs { Windows, std.Unsafe } {
     app.follow_theme()
     app.tick()
     app.show_icon(winapi.NIM_ADD)
-    let _ = winapi.User.set_timer(strip, 1, TICK_MS, 0, TICK_SLACK_MS)
+    let _ = winapi.User.set_timer(strip, SAMPLE_TIMER, TICK_MS, 0, TICK_SLACK_MS)
 
     let msg = winapi.Msg {}
     while winapi.User.get_message(mut msg, 0, 0, 0) > 0 {
         let kind = msg.message
-        if kind == winapi.WM_TIMER {
+        if kind == winapi.WM_TIMER && msg.hwnd == strip && msg.wparam == SAMPLE_TIMER {
+            // Windows' own hidden windows on this thread have timers too.
             app.tick()
         } else if kind == winapi.WM_TRAY {
             let event = msg.lparam.to_u64().to_u32()
