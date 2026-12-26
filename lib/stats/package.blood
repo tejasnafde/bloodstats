@@ -1,0 +1,5 @@
+/// The monitor's arithmetic: rates, percentages, history and number formatting. No system access.
+Package {
+    name: "stats"
+    caps: []
+}

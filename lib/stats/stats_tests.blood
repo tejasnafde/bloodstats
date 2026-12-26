@@ -1,0 +1,104 @@
+namespace stats
+
+test "permille stays in range" {
+    assert permille(0, 0) == 0
+    assert permille(1, 4) == 250
+    assert permille(9, 4) == 1000
+    assert permille(std.u64.MAX / 2, std.u64.MAX) == 500
+}
+
+test "cpu load is the share of time that was not idle" {
+    let before = CpuTimes { idle: 100, kernel: 150, user: 50 }
+    // 100 more units in total (kernel includes idle), 75 of them idle.
+    assert cpu_busy(before, CpuTimes { idle: 175, kernel: 230, user: 70 }) == 250
+    assert cpu_busy(before, before) == 0
+}
+
+test "cpu load survives counters that disagree or go backwards" {
+    let before = CpuTimes { idle: 100, kernel: 150, user: 50 }
+    assert cpu_busy(before, CpuTimes { idle: 900, kernel: 160, user: 50 }) == 0
+    assert cpu_busy(before, CpuTimes { idle: 0, kernel: 0, user: 0 }) == 0
+}
+
+test "rates use the time that really passed" {
+    assert per_second(1000, 3000, 2000) == 1000
+    assert per_second(1000, 1500, 250) == 2000
+    assert per_second(0, 500, 0) == 0
+}
+
+test "a counter reset reads as no traffic" {
+    assert per_second(5000000, 12, 1000) == 0
+}
+
+test "rates of huge counters do not overflow" {
+    assert per_second(0, std.u64.MAX, 1000) == std.u64.MAX / 1000 * 1000
+}
+
+test "disk load comes from idle time" {
+    assert disk_busy(100, 1600, 2000) == 250
+    assert disk_busy(0, 9900, 2000) == 0
+    assert disk_busy(7, 7, 2000) == 1000
+    assert disk_busy(0, 0, 0) == 0
+}
+
+test "gpu load sums processes and picks the busiest engine" {
+    let e = EngineLoads.new()
+    e.add("pid_10_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 200)
+    e.add("pid_11_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 150)
+    e.add("pid_10_luid_0x0_0xA_phys_0_eng_5_engtype_VideoDecode", 300)
+    e.add("pid_10_luid_0x0_0xB_phys_0_eng_0_engtype_3D", 90)
+    e.add("_Total", 999)
+    assert e.busiest() == 350
+    e.clear()
+    assert e.busiest() == 0
+}
+
+test "gpu load stops at 100 percent" {
+    let e = EngineLoads.new()
+    e.add("pid_1_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 5000)
+    e.add("pid_2_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 700)
+    assert e.busiest() == 1000
+}
+
+test "history keeps the newest readings in order" {
+    let h = History.new()
+    assert h.len() == 0
+    assert h.largest() == 0
+    for i in 0..75 { h.push(i) }
+    assert h.len() == HISTORY
+    assert h.at(0) == 15
+    assert h.at(HISTORY - 1) == 74
+    assert h.largest() == 74
+}
+
+@budget(max_heap_allocs: 0)
+fn push_many() -> u64 {
+    let h = History.new()
+    for i in 0..200 { h.push(i) }
+    h.largest()
+}
+
+test "history never allocates" { assert push_many() == 199 }
+
+test "percentages round to the nearest" {
+    assert percent(0) == "0%"
+    assert percent(74) == "7%"
+    assert percent(75) == "8%"
+    assert percent(1000) == "100%"
+}
+
+test "byte counts stay short" {
+    assert bytes(0) == "0 B"
+    assert bytes(999) == "999 B"
+    assert bytes(1000) == "0.9 KB"
+    assert bytes(1536) == "1.5 KB"
+    assert bytes(8 * 1024 * 1024 * 1024) == "8.0 GB"
+    assert bytes(15 * 1024 * 1024) == "15 MB"
+    assert bytes(std.u64.MAX) == "16777215 TB"
+}
+
+test "strip rates hide idle chatter" {
+    assert short_rate(900) == "0K"
+    assert short_rate(35 * 1024) == "35K"
+    assert short_rate(1300000) == "1.2M"
+}

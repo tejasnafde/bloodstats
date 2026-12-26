@@ -1,0 +1,46 @@
+/// GPU load from Windows' "GPU Engine" performance counters.
+///
+/// Windows reports one number per process per engine, under names such as
+/// `pid_1234_luid_0x00000000_0x0000C5A4_phys_0_eng_3_engtype_3D`. Like Task Manager, the load of an
+/// engine is the sum over processes, and the load of the GPU is its busiest engine.
+namespace stats
+
+/// The part of a counter name that says which engine of which GPU: everything from `luid_`.
+pub fn engine_of(instance: str) -> str fails { NotFound } {
+    let at = instance.find("luid_")?
+    instance[at..instance.len()].clone()
+}
+
+/// Adds up the load of each engine over the processes that use it.
+pub struct EngineLoads {
+    priv names: Vec<str>
+    priv loads: Vec<u32>
+}
+
+pub fn EngineLoads.new() -> EngineLoads { EngineLoads { names: [], loads: [] } }
+
+/// Forgets the loads and keeps the memory for the next reading.
+pub fn EngineLoads.clear(mut e: EngineLoads) {
+    e.names.clear()
+    e.loads.clear()
+}
+
+/// Adds one counter reading. Names without an engine are ignored.
+pub fn EngineLoads.add(mut e: EngineLoads, instance: str, load: u32) {
+    let name = engine_of(instance) catch { NotFound { .. } => return }
+    for i in 0..e.names.len() {
+        if e.names[i] == name {
+            e.loads[i] += std.num.min(load, 1000)
+            return
+        }
+    }
+    e.names.push(move name)
+    e.loads.push(std.num.min(load, 1000))
+}
+
+/// The load of the busiest engine in permille.
+pub fn EngineLoads.busiest(e: EngineLoads) -> u32 {
+    let top: u32 = 0
+    for load in e.loads { top = std.num.max(top, load) }
+    std.num.min(top, 1000)
+}

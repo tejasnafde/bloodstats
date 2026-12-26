@@ -1,0 +1,26 @@
+LIBRARY ucrtbase.dll
+EXPORTS
+__acrt_iob_func
+__p___argc
+__p___argv
+__p__environ
+__stdio_common_vfprintf
+__stdio_common_vsprintf
+_aligned_free
+_aligned_malloc
+_configure_narrow_argv
+_dup2
+_exit
+_initialize_narrow_environment
+_setmode
+exit
+fflush
+free
+getenv
+malloc
+memcmp
+memcpy
+memmove
+memset
+putchar
+strlen

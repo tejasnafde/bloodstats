@@ -1,0 +1,59 @@
+/// Puts a list of `draw.Shape`s on a window with GDI, through an off-screen bitmap so it never flickers.
+namespace winapi
+
+/// Windows wants `0xBBGGRR`.
+pub fn colorref(rgb: u32) -> u32 { (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF) }
+
+/// Fills the window with `background` and draws `shapes` over it.
+pub fn present(hwnd: u64, background: u32, shapes: [draw.Shape]) needs { User, Gdi } {
+    let area = Rect {}
+    if User.get_client_rect(hwnd, mut area) == 0 || area.right <= 0 || area.bottom <= 0 { return }
+    let screen = User.get_dc(hwnd)
+    if screen == 0 { return }
+    defer { let _ = User.release_dc(hwnd, screen) }
+    let dc = Gdi.create_compatible_dc(screen)
+    let bitmap = Gdi.create_compatible_bitmap(screen, area.right, area.bottom)
+    let old_bitmap = Gdi.select(dc, bitmap)
+    // DC_BRUSH: one stock brush that takes any colour, so filling creates no objects.
+    let brush = Gdi.stock_object(18)
+    let _ = Gdi.set_dc_brush_color(dc, colorref(background))
+    let _ = User.fill_rect(dc, area, brush)
+    let _ = Gdi.set_bk_mode(dc, 1)
+    let font: u64 = 0
+    let font_size: i32 = 0
+    let old_font: u64 = 0
+    for shape in shapes {
+        match shape {
+            .Fill { x, y, w, h, color } => {
+                let _ = Gdi.set_dc_brush_color(dc, colorref(color))
+                let _ = User.fill_rect(dc, Rect { left: x, top: y, right: x + w, bottom: y + h }, brush)
+            }
+            .Text { x, y, w, size, color, right, text } => {
+                if size != font_size {
+                    // Weight 400, default charset, greyscale antialiasing: ClearType fringes show on a see-through strip.
+                    let next = Gdi.create_font(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, wide("Segoe UI"))
+                    let previous = Gdi.select(dc, next)
+                    if font == 0 { old_font = previous } else { let _ = Gdi.delete_object(font) }
+                    font = next
+                    font_size = size
+                }
+                let _ = Gdi.set_text_color(dc, colorref(color))
+                // TA_RIGHT measures from the right edge.
+                let _ = Gdi.set_text_align(dc, if right { 2 } else { 0 })
+                let units = std.utf16.utf8_to_utf16(text)
+                let clip = Rect { left: x, top: y, right: x + w, bottom: y + size * 2 }
+                // ETO_CLIPPED
+                let _ = Gdi.text_out(dc, if right { x + w } else { x }, y, 4, clip, units, units.len().to_u32(), 0)
+            }
+        }
+    }
+    // SRCCOPY
+    let _ = Gdi.bit_blt(screen, 0, 0, area.right, area.bottom, dc, 0, 0, 0x00CC0020)
+    if font != 0 {
+        let _ = Gdi.select(dc, old_font)
+        let _ = Gdi.delete_object(font)
+    }
+    let _ = Gdi.select(dc, old_bitmap)
+    let _ = Gdi.delete_object(bitmap)
+    let _ = Gdi.delete_dc(dc)
+}

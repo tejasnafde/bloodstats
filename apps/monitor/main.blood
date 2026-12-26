@@ -1,0 +1,182 @@
+/// The monitor's windows and its one event loop.
+namespace monitor
+
+const NAME: str = "Bloodstats"
+const TICK_MS: u32 = 2000
+/// How far Windows may delay a tick to group it with other wake-ups.
+const TICK_SLACK_MS: u32 = 500
+
+bundle Windows = { winapi.Kernel, winapi.User, winapi.Gdi, winapi.Shell, winapi.Dwm, winapi.Registry, winapi.Pdh, winapi.IpHelper }
+
+struct App {
+    strip: u64
+    popup: u64
+    popup_open: bool
+    /// When the popup last closed itself, in milliseconds since boot.
+    popup_left_at: u64
+    icon: u64
+    /// Heights of the icon's bars, to redraw it only when it would look different.
+    icon_bars: (i32, i32)
+    dark: bool
+    sampler: Sampler
+    reading: Reading
+    trends: Trends
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe, winapi.Kernel, winapi.User, winapi.Gdi, winapi.Shell, winapi.Dwm, winapi.Registry, winapi.Pdh, winapi.IpHelper, winapi.Callbacks } {
+        if winapi.is_running(NAME) { return 0 }
+        if !winapi.register(NAME) { return 2 }
+        run()
+    }
+}
+
+fn run() -> u8 needs { Windows, std.Unsafe } {
+    let strip = winapi.open(NAME, "Bloodstats", winapi.EX_OVERLAY)
+    let popup = winapi.open(NAME, "Bloodstats details", winapi.EX_PANEL)
+    if strip == 0 || popup == 0 { return 3 }
+    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+    let round: u32 = 2
+    let _ = winapi.Dwm.set_attribute(popup, 33, mut round, 4)
+    let explorer_restarted = winapi.User.register_message(winapi.wide("TaskbarCreated"))
+    let app = App { strip, popup, popup_open: false, popup_left_at: 0, icon: 0, icon_bars: (-1, -1), dark: true, sampler: Sampler.start(), reading: Reading {}, trends: Trends.new() }
+    app.follow_theme()
+    app.tick()
+    app.show_icon(winapi.NIM_ADD)
+    let _ = winapi.User.set_timer(strip, 1, TICK_MS, 0, TICK_SLACK_MS)
+
+    let msg = winapi.Msg {}
+    while winapi.User.get_message(mut msg, 0, 0, 0) > 0 {
+        let kind = msg.message
+        if kind == winapi.WM_TIMER {
+            app.tick()
+        } else if kind == winapi.WM_TRAY {
+            let event = msg.lparam.to_u64().to_u32()
+            if event == winapi.WM_LBUTTONUP { app.toggle_popup() }
+            if event == winapi.WM_RBUTTONUP { app.menu() }
+        } else if kind == winapi.WM_LBUTTONUP && msg.hwnd == strip {
+            app.toggle_popup()
+        } else if kind == winapi.WM_RBUTTONUP && msg.hwnd == strip {
+            app.menu()
+        } else if kind == winapi.RELAY + winapi.WM_PAINT {
+            if msg.hwnd == strip { app.draw_strip() } else { app.draw_popup() }
+        } else if kind == winapi.RELAY + winapi.WM_ACTIVATE && msg.hwnd == popup && msg.wparam & 0xFFFF == 0 {
+            if app.popup_open {
+                app.close_popup()
+                app.popup_left_at = winapi.Kernel.tick_count()
+            }
+        } else if kind == winapi.RELAY + winapi.WM_CLOSE {
+            if msg.hwnd == popup { app.close_popup() } else { winapi.User.post_quit(0) }
+        } else if kind == winapi.RELAY + winapi.WM_SETTINGCHANGE {
+            app.follow_theme()
+            app.draw_strip()
+        } else if kind == winapi.RELAY + winapi.WM_DISPLAYCHANGE || kind == winapi.RELAY + winapi.WM_DPICHANGED {
+            app.place_strip()
+        } else if kind == winapi.WM_REGISTERED && msg.wparam == explorer_restarted.to_u64() && msg.hwnd == strip {
+            app.show_icon(winapi.NIM_ADD)
+            app.place_strip()
+        } else {
+            let _ = winapi.User.dispatch_message(msg)
+        }
+    }
+    app.show_icon(winapi.NIM_DELETE)
+    let _ = winapi.User.destroy_icon(app.icon)
+    0
+}
+
+fn App.tick(mut a: App) needs { Windows, std.Unsafe } {
+    // Nobody can see the strip behind a game, so leave the machine to the game.
+    if winapi.screen_is_taken() {
+        let _ = winapi.User.show_window(a.strip, 0)
+        return
+    }
+    a.reading = a.sampler.read(a.popup_open)
+    a.trends.push(a.reading)
+    a.update_icon()
+    a.place_strip()
+    if a.popup_open { a.draw_popup() }
+}
+
+/// Colours that read well on the current taskbar, with the background see-through.
+fn App.follow_theme(mut a: App) needs { winapi.User, winapi.Registry } {
+    a.dark = winapi.taskbar_is_dark()
+    // LWA_COLORKEY
+    let _ = winapi.User.set_layered(a.strip, winapi.colorref(theme(a.dark).background), 0, 1)
+}
+
+/// Puts the strip left of the notification area. Repeated on every tick, because the taskbar
+/// moves when icons appear and comes to the front when it is clicked.
+fn App.place_strip(a: App) needs { winapi.User, winapi.Gdi } {
+    let .Some(slot) = winapi.taskbar_slot() else {
+        let _ = winapi.User.show_window(a.strip, 0)
+        return
+    }
+    let w = draw.px(STRIP_WIDTH, winapi.User.dpi_for_window(a.strip))
+    let _ = winapi.User.set_window_pos(a.strip, winapi.TOPMOST, slot.right - w, slot.top, w, slot.height, winapi.SHOW_QUIETLY)
+    a.draw_strip()
+}
+
+fn App.draw_strip(a: App) needs { winapi.User, winapi.Gdi } {
+    let area = winapi.Rect {}
+    let _ = winapi.User.get_client_rect(a.strip, mut area)
+    let colors = theme(a.dark)
+    winapi.present(a.strip, colors.background, strip(a.reading, area.bottom, winapi.User.dpi_for_window(a.strip), colors))
+}
+
+fn App.draw_popup(a: App) needs { winapi.User, winapi.Gdi } {
+    let colors = theme(a.dark)
+    winapi.present(a.popup, colors.background, popup(a.reading, a.trends, winapi.User.dpi_for_window(a.popup), colors))
+}
+
+fn App.toggle_popup(mut a: App) needs { winapi.Kernel, winapi.User, winapi.Gdi } {
+    // Clicking the tray icon first takes the keyboard from the popup, which closes it. Without this,
+    // the same click would open it again.
+    if winapi.Kernel.tick_count() - a.popup_left_at < 300 { return }
+    if a.popup_open {
+        a.close_popup()
+        return
+    }
+    let .Some(slot) = winapi.taskbar_slot() else { return }
+    let dpi = winapi.User.dpi_for_window(a.popup)
+    let w = draw.px(POPUP_WIDTH, dpi)
+    let h = draw.px(POPUP_HEIGHT, dpi)
+    let gap = draw.px(12, dpi)
+    // Above a bottom taskbar, below a top one.
+    let y = if slot.top >= h + gap { slot.top - h - gap } else { slot.top + slot.height + gap }
+    let _ = winapi.User.set_window_pos(a.popup, winapi.TOPMOST, slot.right - w, y, w, h, winapi.SHOW_QUIETLY)
+    // Taking the keyboard is what makes a click elsewhere close the popup.
+    let _ = winapi.User.set_foreground(a.popup)
+    a.popup_open = true
+    a.draw_popup()
+}
+
+fn App.close_popup(mut a: App) needs { winapi.User } {
+    let _ = winapi.User.show_window(a.popup, 0)
+    a.popup_open = false
+}
+
+fn App.menu(a: App) needs { winapi.Kernel, winapi.User, winapi.Registry } {
+    let starts = winapi.starts_with_windows(NAME)
+    let picked = winapi.choose(a.strip, [winapi.MenuItem { label: "Start with Windows", checked: starts }, winapi.MenuItem { label: "Quit" }])
+    if picked == 1 { winapi.set_starts_with_windows(NAME, !starts) }
+    if picked == 2 { winapi.User.post_quit(0) }
+}
+
+fn App.show_icon(a: App, action: u32) needs { winapi.Shell } {
+    let r = a.reading
+    let tip = "CPU ${stats.percent(r.cpu)}, memory ${stats.percent(r.ram)}"
+    let _ = winapi.Shell.notify_icon(action, winapi.tray_data(a.strip, a.icon, tip))
+}
+
+/// Redraws the tray icon's CPU and memory bars, only when a bar changes height.
+fn App.update_icon(mut a: App) needs { winapi.User, winapi.Gdi, winapi.Shell } {
+    let side = draw.px(16, winapi.User.dpi_for_window(a.strip))
+    let bars = (draw.portion(side, a.reading.cpu), draw.portion(side, a.reading.ram))
+    if bars == a.icon_bars { return }
+    let pixels = draw.bar_icon(side.to_u64(), [a.reading.cpu, a.reading.ram], [CPU_COLOR, RAM_COLOR], theme(a.dark).track)
+    let old = a.icon
+    a.icon = winapi.icon_from_pixels(pixels, side.to_u32())
+    a.icon_bars = bars
+    a.show_icon(winapi.NIM_MODIFY)
+    if old != 0 { let _ = winapi.User.destroy_icon(old) }
+}

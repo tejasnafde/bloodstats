@@ -1,0 +1,115 @@
+/// The Win32 functions the apps call, one service per system DLL.
+/// Handles and nullable pointers cross as `u64`; text crosses as a flat, NUL-terminated `[u16]`.
+namespace winapi
+
+@target(os: "windows")
+pub extern service Kernel {
+    fn get_module_handle(name: u64) -> u64 = "GetModuleHandleW";
+    fn global_alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc";
+    fn global_free(mem: u64) -> u64 = "GlobalFree";
+    fn copy_wide(dst: u64, @ptr src: [u16]) -> u64 = "lstrcpyW";
+    fn tick_count() -> u64 = "GetTickCount64";
+    fn get_system_times(mut idle: u64, mut kernel: u64, mut user: u64) -> i32 = "GetSystemTimes";
+    fn global_memory_status(mut status: MemoryStatus) -> i32 = "GlobalMemoryStatusEx";
+    fn disk_free(@ptr path: [u16], mut for_user: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW";
+    fn create_file(@ptr path: [u16], access: u32, share: u32, security: u64, mode: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    fn device_io_control(file: u64, code: u32, input: u64, input_bytes: u32, mut out: DiskPerformance, out_bytes: u32, mut returned: u32, overlapped: u64) -> i32 = "DeviceIoControl";
+    fn close_handle(handle: u64) -> i32 = "CloseHandle";
+    fn module_file_name(module: u64, @ptr mut out: [u16], units: u32) -> u32 = "GetModuleFileNameW";
+}
+
+@target(os: "windows")
+pub extern service User {
+    fn register_class(wc: WndClass) -> u16 = "RegisterClassExW";
+    fn create_window(ex_style: u32, @ptr class_name: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW";
+    fn def_window_proc(hwnd: u64, msg: u32, wparam: u64, lparam: i64) -> i64 = "DefWindowProcW";
+    fn destroy_window(hwnd: u64) -> i32 = "DestroyWindow";
+    fn show_window(hwnd: u64, cmd: i32) -> i32 = "ShowWindow";
+    fn is_window_visible(hwnd: u64) -> i32 = "IsWindowVisible";
+    fn set_foreground(hwnd: u64) -> i32 = "SetForegroundWindow";
+    fn get_message(mut msg: Msg, hwnd: u64, first: u32, last: u32) -> i32 = "GetMessageW";
+    fn dispatch_message(msg: Msg) -> i64 = "DispatchMessageW";
+    fn post_message(hwnd: u64, msg: u32, wparam: u64, lparam: i64) -> i32 = "PostMessageW";
+    fn post_quit(code: i32) = "PostQuitMessage";
+    fn create_popup_menu() -> u64 = "CreatePopupMenu";
+    fn append_menu(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW";
+    fn track_menu(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu";
+    fn destroy_menu(menu: u64) -> i32 = "DestroyMenu";
+    fn get_cursor_pos(mut p: Point) -> i32 = "GetCursorPos";
+    fn load_cursor(instance: u64, id: u64) -> u64 = "LoadCursorW";
+    fn create_icon_indirect(info: IconInfo) -> u64 = "CreateIconIndirect";
+    fn destroy_icon(icon: u64) -> i32 = "DestroyIcon";
+    fn set_timer(hwnd: u64, id: u64, ms: u32, callback: u64, tolerance_ms: u32) -> u64 = "SetCoalescableTimer";
+    fn find_window(@ptr class_name: [u16], title: u64) -> u64 = "FindWindowW";
+    fn find_child(parent: u64, after: u64, @ptr class_name: [u16], title: u64) -> u64 = "FindWindowExW";
+    fn get_window_rect(hwnd: u64, mut rect: Rect) -> i32 = "GetWindowRect";
+    fn get_client_rect(hwnd: u64, mut rect: Rect) -> i32 = "GetClientRect";
+    fn set_window_pos(hwnd: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos";
+    fn set_layered(hwnd: u64, key: u32, alpha: u8, flags: u32) -> i32 = "SetLayeredWindowAttributes";
+    fn set_dpi_awareness(context: i64) -> i32 = "SetProcessDpiAwarenessContext";
+    fn dpi_for_window(hwnd: u64) -> u32 = "GetDpiForWindow";
+    fn register_message(@ptr name: [u16]) -> u32 = "RegisterWindowMessageW";
+    fn get_dc(hwnd: u64) -> u64 = "GetDC";
+    fn release_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC";
+    fn fill_rect(dc: u64, rect: Rect, brush: u64) -> i32 = "FillRect";
+}
+
+@target(os: "windows")
+pub extern service Gdi {
+    fn create_bitmap(w: i32, h: i32, planes: u32, bits: u32, @ptr pixels: [u32]) -> u64 = "CreateBitmap";
+    fn delete_object(obj: u64) -> i32 = "DeleteObject";
+    fn create_compatible_dc(dc: u64) -> u64 = "CreateCompatibleDC";
+    fn create_compatible_bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap";
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC";
+    fn select(dc: u64, obj: u64) -> u64 = "SelectObject";
+    fn stock_object(index: i32) -> u64 = "GetStockObject";
+    fn set_dc_brush_color(dc: u64, color: u32) -> u32 = "SetDCBrushColor";
+    fn set_text_color(dc: u64, color: u32) -> u32 = "SetTextColor";
+    fn set_bk_mode(dc: u64, mode: i32) -> i32 = "SetBkMode";
+    fn set_text_align(dc: u64, align: u32) -> u32 = "SetTextAlign";
+    fn create_font(h: i32, w: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, out_precision: u32, clip_precision: u32, quality: u32, family: u32, @ptr face: [u16]) -> u64 = "CreateFontW";
+    fn text_out(dc: u64, x: i32, y: i32, options: u32, clip: Rect, @ptr text: [u16], units: u32, spacing: u64) -> i32 = "ExtTextOutW";
+    fn bit_blt(dst: u64, x: i32, y: i32, w: i32, h: i32, src: u64, src_x: i32, src_y: i32, op: u32) -> i32 = "BitBlt";
+}
+
+@target(os: "windows")
+pub extern service Shell {
+    fn notify_icon(message: u32, data: NotifyIcon) -> i32 = "Shell_NotifyIconW";
+    fn user_state(mut state: u32) -> i32 = "SHQueryUserNotificationState";
+}
+
+@target(os: "windows")
+pub extern service Dwm {
+    fn set_attribute(hwnd: u64, attribute: u32, mut value: u32, bytes: u32) -> i32 = "DwmSetWindowAttribute";
+}
+
+@target(os: "windows")
+pub extern service Registry {
+    fn get_value(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, mut data: u32, mut bytes: u32) -> i32 = "RegGetValueW";
+    fn has_value(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, data: u64, bytes: u64) -> i32 = "RegGetValueW";
+    fn set_text(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr data: [u16], bytes: u32) -> i32 = "RegSetKeyValueW";
+    fn delete_value(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW";
+}
+
+/// Performance counters, used only for the GPU.
+@target(os: "windows")
+pub extern service Pdh {
+    fn open_query(source: u64, user_data: u64, mut query: u64) -> u32 = "PdhOpenQueryW";
+    fn add_counter(query: u64, @ptr path: [u16], user_data: u64, mut counter: u64) -> u32 = "PdhAddEnglishCounterW";
+    fn collect(query: u64) -> u32 = "PdhCollectQueryData";
+    fn formatted_array(counter: u64, format: u32, mut bytes: u32, mut count: u32, items: u64) -> u32 = "PdhGetFormattedCounterArrayW";
+    fn close_query(query: u64) -> u32 = "PdhCloseQuery";
+}
+
+@target(os: "windows")
+pub extern service IpHelper {
+    fn get_if_table(mut table: u64) -> u32 = "GetIfTable2";
+    fn free_table(table: u64) = "FreeMibTable";
+}
+
+/// The address of `app_wndproc`, for `WndClass.wndproc`.
+@target(os: "windows")
+pub extern service Callbacks {
+    @c_symbol("app_wndproc")
+    fn wndproc() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
+}

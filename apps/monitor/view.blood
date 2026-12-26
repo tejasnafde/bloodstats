@@ -1,0 +1,119 @@
+/// What the monitor shows, as shapes. Everything here is a pure function of the readings.
+namespace monitor
+
+/// One set of readings. Shares are permille.
+@derive(Copy)
+pub struct Reading {
+    pub cpu: u32 = 0
+    pub ram: u32 = 0
+    pub ram_used: u64 = 0
+    pub ram_total: u64 = 0
+    /// `.None` when the display driver publishes no counters.
+    pub gpu: Option<u32> = .None
+    pub down: u64 = 0
+    pub up: u64 = 0
+    /// `.None` when the disk's counters cannot be opened.
+    pub disk: Option<u32> = .None
+    pub disk_free: u64 = 0
+}
+
+pub struct Trends {
+    pub cpu: stats.History
+    pub ram: stats.History
+    pub gpu: stats.History
+    pub down: stats.History
+    pub disk: stats.History
+}
+
+pub fn Trends.new() -> Trends {
+    Trends { cpu: stats.History.new(), ram: stats.History.new(), gpu: stats.History.new(), down: stats.History.new(), disk: stats.History.new() }
+}
+
+pub fn Trends.push(mut t: Trends, r: Reading) {
+    t.cpu.push(r.cpu.to_u64())
+    t.ram.push(r.ram.to_u64())
+    t.gpu.push((r.gpu ?? 0).to_u64())
+    t.down.push(r.down)
+    t.disk.push((r.disk ?? 0).to_u64())
+}
+
+@derive(Copy)
+pub struct Theme { pub background: u32, pub text: u32, pub quiet: u32, pub track: u32 }
+
+pub fn theme(dark: bool) -> Theme {
+    if dark {
+        Theme { background: 0x1C1C1C, text: 0xF2F2F2, quiet: 0xA6A6A6, track: 0x3A3A3A }
+    } else {
+        Theme { background: 0xEEEEEE, text: 0x1A1A1A, quiet: 0x5C5C5C, track: 0xD0D0D0 }
+    }
+}
+
+pub const CPU_COLOR: u32 = 0x4C9FE8
+pub const RAM_COLOR: u32 = 0x4FB477
+const GPU_COLOR: u32 = 0xD9883B
+const NET_COLOR: u32 = 0x9A7FD1
+const DISK_COLOR: u32 = 0xC75D6A
+
+/// The strip's width at 96 DPI.
+pub const STRIP_WIDTH: i32 = 176
+pub const POPUP_WIDTH: i32 = 300
+pub const POPUP_HEIGHT: i32 = 284
+
+fn share(value: Option<u32>) -> str {
+    if value is .Some(v) { stats.percent(v) } else { "-" }
+}
+
+/// Two short lines beside the clock: shares on top of each label, then network rates.
+pub fn strip(r: Reading, height: i32, dpi: u32, t: Theme) -> Vec<draw.Shape> {
+    let out: Vec<draw.Shape> = []
+    let size = draw.px(11, dpi)
+    let line = draw.px(16, dpi)
+    let top = (height - line * 2) / 2
+    let column = draw.px(40, dpi)
+    let labels = ["CPU", "RAM", "GPU"]
+    let values = [stats.percent(r.cpu), stats.percent(r.ram), share(r.gpu)]
+    for i in 0..3 {
+        let x = column * i.to_i32()
+        out.push(draw.Shape.Text { x, y: top, w: column - draw.px(6, dpi), size, color: t.text, right: true, text: values[i].clone() })
+        out.push(draw.Shape.Text { x, y: top + line, w: column - draw.px(6, dpi), size, color: t.quiet, right: true, text: labels[i].clone() })
+    }
+    let x = column * 3
+    let w = draw.px(STRIP_WIDTH, dpi) - x - draw.px(6, dpi)
+    out.push(draw.Shape.Text { x, y: top, w, size, color: t.text, right: true, text: "${stats.short_rate(r.down)} in" })
+    out.push(draw.Shape.Text { x, y: top + line, w, size, color: t.text, right: true, text: "${stats.short_rate(r.up)} out" })
+    out
+}
+
+/// One popup row: a name, its value, and a graph of the last two minutes scaled to `full`.
+fn row(mut out: Vec<draw.Shape>, index: i32, dpi: u32, t: Theme, name: str, value: str, h: stats.History, full: u64, color: u32) {
+    let pad = draw.px(16, dpi)
+    let y = pad + index * draw.px(52, dpi)
+    let w = draw.px(POPUP_WIDTH, dpi) - pad * 2
+    let size = draw.px(13, dpi)
+    out.push(draw.Shape.Text { x: pad, y, w, size, color: t.quiet, right: false, text: name.clone() })
+    out.push(draw.Shape.Text { x: pad, y, w, size, color: t.text, right: true, text: value.clone() })
+    let base = y + draw.px(42, dpi)
+    let tall = draw.px(20, dpi)
+    out.push(draw.Shape.Fill { x: pad, y: base, w, h: 1, color: t.track })
+    let slots = stats.HISTORY.to_i32()
+    // The newest reading sits at the right edge.
+    let empty = slots - h.len().to_i32()
+    for i in 0..h.len() {
+        let bar = draw.portion(tall, stats.permille(h.at(i), full))
+        let from = w * (empty + i.to_i32()) / slots
+        let to = w * (empty + i.to_i32() + 1) / slots
+        if bar > 0 { out.push(draw.Shape.Fill { x: pad + from, y: base - bar, w: to - from, h: bar, color }) }
+    }
+}
+
+pub fn popup(r: Reading, h: Trends, dpi: u32, t: Theme) -> Vec<draw.Shape> {
+    let out: Vec<draw.Shape> = []
+    row(mut out, 0, dpi, t, "CPU", stats.percent(r.cpu), h.cpu, 1000, CPU_COLOR)
+    row(mut out, 1, dpi, t, "Memory", "${stats.bytes(r.ram_used)} of ${stats.bytes(r.ram_total)}", h.ram, 1000, RAM_COLOR)
+    row(mut out, 2, dpi, t, "GPU", share(r.gpu), h.gpu, 1000, GPU_COLOR)
+    // A quiet network must not look busy, so the graph's top is at least 100 KB/s.
+    let top_rate = std.num.max(h.down.largest(), 102400)
+    row(mut out, 3, dpi, t, "Network", "${stats.short_rate(r.down)}/s in, ${stats.short_rate(r.up)}/s out", h.down, top_rate, NET_COLOR)
+    row(mut out, 4, dpi, t, "Disk", "${share(r.disk)}, ${stats.bytes(r.disk_free)} free", h.disk, 1000, DISK_COLOR)
+    out
+}

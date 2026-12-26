@@ -1,0 +1,62 @@
+/// Turns the system's counters into a `Reading` every tick.
+namespace monitor
+
+pub struct Sampler {
+    priv at: u64
+    priv cpu: stats.CpuTimes
+    priv net: winapi.Traffic
+    priv disk: Option<u64>
+    /// The last reading, for its idle time and its own clock.
+    priv disk_before: winapi.DiskPerformance
+    priv gpu: winapi.GpuQuery
+    priv last_gpu: Option<u32>
+    priv ticks: u64
+}
+
+pub fn Sampler.start() -> Sampler needs { winapi.Kernel, winapi.IpHelper, winapi.Pdh, std.Unsafe } {
+    let disk = winapi.open_disk()
+    Sampler {
+        at: winapi.Kernel.tick_count()
+        cpu: winapi.cpu_times()
+        net: winapi.traffic()
+        disk
+        disk_before: if disk is .Some(file) { winapi.disk(file) } else { winapi.DiskPerformance {} }
+        gpu: winapi.GpuQuery.open()
+        last_gpu: .None
+        ticks: 0
+    }
+}
+
+/// Reads everything and returns what changed since the last call. Reading the GPU costs the most,
+/// so it is read every second time unless `detailed`.
+pub fn Sampler.read(mut s: Sampler, detailed: bool) -> Reading needs { winapi.Kernel, winapi.IpHelper, winapi.Pdh, std.Unsafe } {
+    let at = winapi.Kernel.tick_count()
+    let elapsed = stats.growth(s.at, at)
+    let cpu = winapi.cpu_times()
+    let net = winapi.traffic()
+    let memory = winapi.memory()
+    let used = stats.growth(memory.available, memory.total)
+    let r = Reading {
+        cpu: stats.cpu_busy(s.cpu, cpu)
+        ram: stats.permille(used, memory.total)
+        ram_used: used
+        ram_total: memory.total
+        down: stats.per_second(s.net.received, net.received, elapsed)
+        up: stats.per_second(s.net.sent, net.sent, elapsed)
+    }
+    if s.disk is .Some(file) {
+        let now = winapi.disk(file)
+        r.disk = .Some(stats.disk_busy(s.disk_before.idle_time, now.idle_time, stats.growth(s.disk_before.query_time, now.query_time)))
+        s.disk_before = now
+    }
+    if detailed || s.ticks % 2 == 0 { s.last_gpu = s.gpu.read() }
+    r.gpu = s.last_gpu
+    let mine: u64 = 0
+    let total: u64 = 0
+    let _ = winapi.Kernel.disk_free(winapi.wide(r"C:\"), mut mine, mut total, mut r.disk_free)
+    s.at = at
+    s.cpu = cpu
+    s.net = net
+    s.ticks += 1
+    r
+}

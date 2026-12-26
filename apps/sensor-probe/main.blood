@@ -1,0 +1,19 @@
+namespace sensor_probe
+
+fn share(value: Option<u32>) -> str { if value is .Some(v) { stats.percent(v) } else { "missing" } }
+
+/// Prints five readings, one a second. Exits with 1 when Windows gave no memory size, which means
+/// the bindings are wrong.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    provide { std.Unsafe, winapi.Kernel, winapi.IpHelper, winapi.Pdh } {
+        let sampler = monitor.Sampler.start()
+        let ram_total: u64 = 0
+        for _ in 0..5 {
+            std.sys.Clock.sleep(std.time.seconds(1))
+            let r = sampler.read(true)
+            ram_total = r.ram_total
+            std.sys.Stdio.write_out("cpu ${stats.percent(r.cpu)}  ram ${stats.bytes(r.ram_used)} of ${stats.bytes(r.ram_total)}  gpu ${share(r.gpu)}  in ${stats.short_rate(r.down)}  out ${stats.short_rate(r.up)}  disk ${share(r.disk)}, ${stats.bytes(r.disk_free)} free\n")?
+        }
+        if ram_total == 0 { 1 } else { 0 }
+    }
+}

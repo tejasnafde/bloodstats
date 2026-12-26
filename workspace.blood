@@ -1,0 +1,5 @@
+/// Bloodstats, and the small libraries under it.
+Workspace {
+    toolchain: "0.0.23"
+    members: ["lib/*", "apps/*"]
+}

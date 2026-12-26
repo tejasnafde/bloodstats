@@ -1,0 +1,30 @@
+/// Numbers as the monitor shows them: short, and never wider than their place on the strip.
+namespace stats
+
+/// A share as a whole percentage, such as `7%`, rounded to the nearest.
+pub fn percent(permille: u32) -> str { "${(permille + 5) / 10}%" }
+
+/// A byte count in at most four characters and a unit, such as `987 B`, `1.2 MB` or `15 GB`.
+pub fn bytes(n: u64) -> str { scaled(n, " ", "B") }
+
+/// A transfer rate for the strip, such as `0K`, `35K` or `1.2M`. Anything below 1 KB/s is `0K`.
+pub fn short_rate(per_second: u64) -> str {
+    if per_second < 1024 { return "0K" }
+    scaled(per_second, "", "")
+}
+
+const UNITS: [str; 5] = ["", "K", "M", "G", "T"]
+
+fn scaled(n: u64, gap: str, suffix: str) -> str {
+    let unit: u64 = 0
+    let size: u64 = 1
+    // Moving up at 1000 rather than 1024 keeps every number to three digits.
+    while unit < 4 && n / size >= 1000 {
+        size *= 1024
+        unit += 1
+    }
+    let whole = n / size
+    let tenths = n % size * 10 / size
+    let digits = if unit > 0 && whole < 10 { "$whole.$tenths" } else { "$whole" }
+    "$digits$gap${UNITS[unit]}$suffix"
+}

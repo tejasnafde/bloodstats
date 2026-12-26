@@ -1,0 +1,37 @@
+namespace draw
+
+/// Colours are `0xRRGGBB`. Positions and sizes are pixels.
+@derive(Eq, Show)
+pub enum Shape {
+    Fill { x: i32, y: i32, w: i32, h: i32, color: u32 }
+    /// One line of text inside `x..x + w`, starting at `y`, `size` pixels tall.
+    Text { x: i32, y: i32, w: i32, size: i32, color: u32, right: bool, text: str }
+}
+
+/// `n` pixels at 96 DPI, on a screen with `dpi`.
+pub fn px(n: i32, dpi: u32) -> i32 { (n * dpi.to_i32() + 48) / 96 }
+
+/// The part of `length` that `permille` stands for.
+pub fn portion(length: i32, permille: u32) -> i32 { length * std.num.min(permille, 1000).to_i32() / 1000 }
+
+/// Appends a horizontal meter: a track with its filled part on top.
+pub fn meter(mut out: Vec<Shape>, x: i32, y: i32, w: i32, h: i32, permille: u32, color: u32, track: u32) {
+    out.push(Shape.Fill { x, y, w, h, color: track })
+    let filled = portion(w, permille)
+    if filled > 0 { out.push(Shape.Fill { x, y, w: filled, h, color }) }
+}
+
+/// A square icon of vertical bars, one per value in permille, as `0xAARRGGBB` pixels from the top row.
+pub fn bar_icon(side: u64, values: [u32], colors: [u32], track: u32) -> Vec<u32> requires values.len() > 0 && values.len() == colors.len() && side >= values.len() * 2 {
+    let pixels = Vec.filled<u32>(side * side, 0)
+    let slot = side / values.len()
+    for i in 0..values.len() {
+        let height = portion(side.to_i32(), values[i]).to_u64()
+        // The last column of each slot stays clear to separate the bars.
+        for y in 0..side {
+            let opaque = 0xFF000000 | (if side - y <= height { colors[i] } else { track })
+            for x in i * slot..(i + 1) * slot - 1 { pixels[y * side + x] = opaque }
+        }
+    }
+    pixels
+}

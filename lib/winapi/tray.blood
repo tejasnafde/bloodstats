@@ -1,0 +1,70 @@
+/// The notification-area icon and its menu.
+namespace winapi
+
+pub const NIM_ADD: u32 = 0
+pub const NIM_MODIFY: u32 = 1
+pub const NIM_DELETE: u32 = 2
+
+/// `NIF_MESSAGE | NIF_ICON | NIF_TIP`.
+const NIF_ALL: u32 = 7
+
+/// The data `Shell_NotifyIconW` takes, with `tip` cut to the 127 units Windows shows.
+pub fn tray_data(hwnd: u64, icon: u64, tip: str) -> NotifyIcon {
+    let text: [u16; 128] = [0u16; 128]
+    let units = std.utf16.utf8_to_utf16(tip)
+    let n = std.num.min(units.len(), 127)
+    for i in 0..n { text[i] = units[i] }
+    // A cut between the two halves of a surrogate pair would show a broken character.
+    if n > 0 && std.utf16.is_high_surrogate(text[n - 1]) { text[n - 1] = 0 }
+    NotifyIcon {
+        size: 976
+        hwnd
+        id: 1
+        flags: NIF_ALL
+        callback_message: WM_TRAY
+        icon
+        tip: text
+        state: 0
+        state_mask: 0
+        info: [0u16; 256]
+        version: 0
+        info_title: [0u16; 64]
+        info_flags: 0
+        guid: [0u32; 4]
+        balloon_icon: 0
+    }
+}
+
+/// An icon from `size * size` BGRA pixels, or 0 when Windows cannot make one.
+pub fn icon_from_pixels(pixels: [u32], size: u32) -> u64 needs { Gdi, User } {
+    let side = size.to_i32()
+    // A 1-bit mask row is padded to 16 bits; whole u32 words per row are always enough.
+    let blank = Vec.filled<u32>(size.to_u64() * 2, 0)
+    let color = Gdi.create_bitmap(side, side, 1, 32, pixels)
+    let mask = Gdi.create_bitmap(side, side, 1, 1, blank)
+    let icon = User.create_icon_indirect(IconInfo { mask, color })
+    let _ = Gdi.delete_object(color)
+    let _ = Gdi.delete_object(mask)
+    icon
+}
+
+pub struct MenuItem { pub label: str, pub checked: bool = false }
+
+/// Shows a menu at the pointer and returns the chosen item's 1-based position, or 0.
+pub fn choose(hwnd: u64, items: [MenuItem]) -> u64 needs { User } {
+    let menu = User.create_popup_menu()
+    defer { let _ = User.destroy_menu(menu) }
+    for i in 0..items.len() {
+        // MF_CHECKED
+        let _ = User.append_menu(menu, if items[i].checked { 8 } else { 0 }, i + 1, wide(items[i].label))
+    }
+    let at = Point {}
+    let _ = User.get_cursor_pos(mut at)
+    // Without this, a click outside the menu would not close it.
+    let _ = User.set_foreground(hwnd)
+    // TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD
+    let picked = User.track_menu(menu, 0x0182, at.x, at.y, 0, hwnd, 0)
+    // An empty message lets the menu finish closing, as Microsoft's TrackPopupMenu page asks.
+    let _ = User.post_message(hwnd, 0, 0, 0)
+    std.num.max(picked, 0).to_u64()
+}

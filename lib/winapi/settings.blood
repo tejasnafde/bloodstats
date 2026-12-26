@@ -1,0 +1,40 @@
+/// The few per-user settings the apps read or write, all under `HKEY_CURRENT_USER`.
+namespace winapi
+
+/// `HKEY_CURRENT_USER`.
+const USER_ROOT: u64 = 0xFFFFFFFF80000001
+const RUN_KEY: str = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+/// Whether the taskbar is dark. Dark when Windows does not say.
+pub fn taskbar_is_dark() -> bool needs { Registry } {
+    let light: u32 = 0
+    let bytes: u32 = 4
+    // RRF_RT_REG_DWORD
+    let status = Registry.get_value(USER_ROOT, wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), wide("SystemUsesLightTheme"), 0x10, 0, mut light, mut bytes)
+    status != 0 || light == 0
+}
+
+pub fn starts_with_windows(app: str) -> bool needs { Registry } {
+    // RRF_RT_REG_SZ
+    Registry.has_value(USER_ROOT, wide(RUN_KEY), wide(app), 2, 0, 0, 0) == 0
+}
+
+/// Starts this program at sign-in, or stops doing so.
+pub fn set_starts_with_windows(app: str, on: bool) needs { Registry, Kernel } {
+    if !on {
+        let _ = Registry.delete_value(USER_ROOT, wide(RUN_KEY), wide(app))
+        return
+    }
+    let path = Vec.filled<u16>(1024, 0)
+    let n = Kernel.module_file_name(0, mut path, 1024).to_u64()
+    // 1024 means the path was cut short.
+    if n == 0 || n >= 1024 { return }
+    // Quoted, because the path may hold spaces.
+    let quote: u16 = 0x22
+    let command: Vec<u16> = [quote]
+    for i in 0..n { command.push(path[i]) }
+    command.push(quote)
+    command.push(0)
+    // REG_SZ
+    let _ = Registry.set_text(USER_ROOT, wide(RUN_KEY), wide(app), 1, command, (command.len() * 2).to_u32())
+}

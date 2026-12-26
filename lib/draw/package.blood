@@ -1,0 +1,6 @@
+/// What to draw, as plain data. The apps build a list of shapes and `winapi` puts them on screen,
+/// so layout can be tested without Windows.
+Package {
+    name: "draw"
+    caps: []
+}

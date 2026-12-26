@@ -1,0 +1,13 @@
+/// Prints what the monitor reads, for checking the numbers against Task Manager and for Windows CI.
+Package {
+    name: "sensor-probe"
+    version: "0.1.0"
+    entry: "sensor_probe.main"
+    caps: [.Stdio, .Clock]
+    deps: [
+        Dep { name: "monitor", allow_ffi: true }
+        Dep { name: "stats" }
+        Dep { name: "winapi", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: [] }
+}

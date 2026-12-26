@@ -1,0 +1,135 @@
+/// Reads the system's counters. Nothing here needs administrator rights or a driver.
+namespace winapi
+
+/// Byte offsets in `MIB_IF_TABLE2` and its `MIB_IF_ROW2` rows, checked by `tools/check-layouts.sh`.
+const IF_FIRST_ROW: u64 = 8
+const IF_ROW_BYTES: u64 = 1352
+const IF_FLAGS: u64 = 1152
+const IF_OPER_STATUS: u64 = 1156
+const IF_IN_OCTETS: u64 = 1208
+const IF_OUT_OCTETS: u64 = 1280
+
+@derive(Copy, Eq, Show)
+pub struct Traffic { pub received: u64 = 0, pub sent: u64 = 0 }
+
+/// Bytes moved since boot by the network cards that are up. Virtual adapters and filters are left
+/// out, because Windows counts the same bytes again on each of them.
+pub fn traffic() -> Traffic needs { IpHelper, std.Unsafe } {
+    let sum = Traffic {}
+    let table: u64 = 0
+    if IpHelper.get_if_table(mut table) != 0 || table == 0 { return sum }
+    defer { IpHelper.free_table(table) }
+    let count = std.ffi.Ptr.from_raw<u32>(table).read().to_u64()
+    for i in 0..count {
+        let row = table + IF_FIRST_ROW + i * IF_ROW_BYTES
+        let flags = std.ffi.Ptr.from_raw<u8>(row + IF_FLAGS).read()
+        let status = std.ffi.Ptr.from_raw<u32>(row + IF_OPER_STATUS).read()
+        // Bit 0 is HardwareInterface, bit 1 is FilterInterface; status 1 is up.
+        if flags & 3 == 1 && status == 1 {
+            sum.received += std.ffi.Ptr.from_raw<u64>(row + IF_IN_OCTETS).read()
+            sum.sent += std.ffi.Ptr.from_raw<u64>(row + IF_OUT_OCTETS).read()
+        }
+    }
+    sum
+}
+
+pub fn cpu_times() -> stats.CpuTimes needs { Kernel } {
+    let idle: u64 = 0
+    let kernel: u64 = 0
+    let user: u64 = 0
+    let _ = Kernel.get_system_times(mut idle, mut kernel, mut user)
+    stats.CpuTimes { idle, kernel, user }
+}
+
+pub fn memory() -> MemoryStatus needs { Kernel } {
+    let status = MemoryStatus {}
+    let _ = Kernel.global_memory_status(mut status)
+    status
+}
+
+/// Opens the first physical disk for its counters only. Asking for no read or write access is what
+/// lets a normal user do this. `.None` when there is no such disk.
+pub fn open_disk() -> Option<u64> needs { Kernel } {
+    // Share read and write; open an existing device.
+    let file = Kernel.create_file(wide(r"\\.\PhysicalDrive0"), 0, 3, 0, 3, 0, 0)
+    if file == std.u64.MAX { .None } else { .Some(file) }
+}
+
+pub fn disk(file: u64) -> DiskPerformance needs { Kernel } {
+    let perf = DiskPerformance {}
+    let returned: u32 = 0
+    // IOCTL_DISK_PERFORMANCE
+    let _ = Kernel.device_io_control(file, 0x00070020, 0, 0, mut perf, 88, mut returned, 0)
+    perf
+}
+
+/// The GPU query, and the memory Windows writes its answers into. `query` is 0 when the display
+/// driver publishes no counters.
+pub struct GpuQuery {
+    priv query: u64
+    priv counter: u64
+    priv items: u64
+    priv items_bytes: u32
+    priv engines: stats.EngineLoads
+}
+
+pub fn GpuQuery.open() -> GpuQuery needs { Pdh } {
+    let g = GpuQuery { query: 0, counter: 0, items: 0, items_bytes: 0, engines: stats.EngineLoads.new() }
+    if Pdh.open_query(0, 0, mut g.query) != 0 { return GpuQuery { query: 0, ..g } }
+    if Pdh.add_counter(g.query, wide(r"\GPU Engine(*)\Utilization Percentage"), 0, mut g.counter) != 0 {
+        let _ = Pdh.close_query(g.query)
+        return GpuQuery { query: 0, ..g }
+    }
+    // The first collection only sets the starting point.
+    let _ = Pdh.collect(g.query)
+    g
+}
+
+/// The busiest engine's load in permille since the last call, or `.None` without a reading.
+pub fn GpuQuery.read(mut g: GpuQuery) -> Option<u32> needs { Pdh, Kernel, std.Unsafe } {
+    if g.query == 0 || Pdh.collect(g.query) != 0 { return .None }
+    // PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+    let format: u32 = 0x8200
+    let count: u32 = 0
+    let bytes = g.items_bytes
+    let status = Pdh.formatted_array(g.counter, format, mut bytes, mut count, g.items)
+    // PDH_MORE_DATA: `bytes` now holds the size it needs. Ask for a quarter more, so a few new
+    // processes do not cause another resize.
+    if status == 0x800007D2 {
+        if g.items != 0 { let _ = Kernel.global_free(g.items) }
+        g.items_bytes = bytes + bytes / 4
+        g.items = Kernel.global_alloc(0, g.items_bytes.to_u64())
+        if g.items == 0 {
+            g.items_bytes = 0
+            return .None
+        }
+        bytes = g.items_bytes
+        status = Pdh.formatted_array(g.counter, format, mut bytes, mut count, g.items)
+    }
+    if status != 0 { return .None }
+    g.engines.clear()
+    for i in 0..count.to_u64() {
+        // PDH_FMT_COUNTERVALUE_ITEM_W: name pointer, status, then the value, 24 bytes in all.
+        let item = g.items + i * 24
+        let load = std.ffi.Ptr.from_raw<f64>(item + 16).read()
+        // Most entries are idle, so their names are never read.
+        if std.ffi.Ptr.from_raw<u32>(item + 8).read() <= 1 && load >= 0.1 {
+            g.engines.add(text_at(std.ffi.Ptr.from_raw<u64>(item).read()), (load * 10.0).to_u32())
+        }
+    }
+    .Some(g.engines.busiest())
+}
+
+/// The NUL-terminated UTF-16 text at `address`.
+fn text_at(address: u64) -> str needs { std.Unsafe } {
+    let units: Vec<u16> = []
+    if address != 0 {
+        let p = std.ffi.Ptr.from_raw<u16>(address)
+        let i: u64 = 0
+        while p.read_at(i) != 0 {
+            units.push(p.read_at(i))
+            i += 1
+        }
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}

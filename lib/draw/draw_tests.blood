@@ -1,0 +1,26 @@
+namespace draw
+
+test "pixels follow the screen's scale" {
+    assert px(10, 96) == 10
+    assert px(10, 144) == 15
+    assert px(1, 120) == 1
+}
+
+test "a meter at zero draws only its track" {
+    let out: Vec<Shape> = []
+    meter(mut out, 0, 0, 100, 4, 0, 1, 2)
+    assert out.len() == 1
+    meter(mut out, 0, 0, 100, 4, 250, 1, 2)
+    assert out[2] == Shape.Fill { x: 0, y: 0, w: 25, h: 4, color: 1 }
+}
+
+test "icon bars grow from the bottom" {
+    let icon = bar_icon(4, [500, 1000], [0x111111, 0x222222], 0x333333)
+    assert icon.len() == 16
+    // Left bar: half full. Its second column is the clear gap.
+    assert icon[0] == 0xFF333333
+    assert icon[12] == 0xFF111111
+    assert icon[1] == 0
+    // Right bar: full to the top row.
+    assert icon[2] == 0xFF222222
+}

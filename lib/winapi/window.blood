@@ -1,0 +1,114 @@
+/// Windows whose events all arrive through the message loop.
+///
+/// Windows calls a window procedure directly for some messages ("sent" messages), where Blood has
+/// nowhere to keep app state. `app_wndproc` therefore holds no state: it posts the few messages the
+/// apps care about back to the queue as `RELAY + message`, so `main` handles every event in one loop.
+namespace winapi
+
+pub const WM_ACTIVATE: u32 = 0x0006
+pub const WM_PAINT: u32 = 0x000F
+pub const WM_CLOSE: u32 = 0x0010
+pub const WM_SETTINGCHANGE: u32 = 0x001A
+pub const WM_DISPLAYCHANGE: u32 = 0x007E
+pub const WM_CONTEXTMENU: u32 = 0x007B
+pub const WM_TIMER: u32 = 0x0113
+pub const WM_LBUTTONUP: u32 = 0x0202
+pub const WM_RBUTTONUP: u32 = 0x0205
+pub const WM_DPICHANGED: u32 = 0x02E0
+/// The tray icon's own message, in the `WM_APP` range.
+pub const WM_TRAY: u32 = 0x8001
+/// Added to a relayed message. `0x8400 + 0x02E0` stays below `0xC000`, where registered messages start.
+pub const RELAY: u32 = 0x8400
+/// Registered messages, such as "TaskbarCreated", are relayed as this with the message in `wparam`.
+pub const WM_REGISTERED: u32 = 0x8002
+
+/// `WS_POPUP`: no frame and no title.
+pub const STYLE_BARE: u32 = 0x80000000
+/// `WS_EX_TOOLWINDOW | WS_EX_TOPMOST`: above other windows, and not in the taskbar or Alt+Tab.
+pub const EX_PANEL: u32 = 0x88
+/// `EX_PANEL` that never takes the keyboard and can have see-through pixels
+/// (`WS_EX_LAYERED | WS_EX_NOACTIVATE`).
+pub const EX_OVERLAY: u32 = 0x08080088
+/// `SWP_NOACTIVATE | SWP_SHOWWINDOW`.
+pub const SHOW_QUIETLY: u32 = 0x50
+/// `HWND_TOPMOST`, for `set_window_pos`.
+pub const TOPMOST: i64 = -1
+
+/// Whether `app_wndproc` posts `msg` back to the message loop.
+pub fn is_relayed(msg: u32) -> bool {
+    msg == WM_CLOSE || msg == WM_ACTIVATE || msg == WM_PAINT || msg == WM_SETTINGCHANGE || msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED
+}
+
+@target(os: "windows")
+@c_fn("app_wndproc")
+pub fn wndproc(hwnd: u64, msg: u32, wparam: u64, lparam: i64) -> i64 needs { User } {
+    if is_relayed(msg) {
+        let _ = User.post_message(hwnd, RELAY + msg, wparam, 0)
+    } else if msg >= 0xC000 && msg <= 0xFFFF {
+        let _ = User.post_message(hwnd, WM_REGISTERED, msg.to_u64(), 0)
+    }
+    // Windows would destroy the window on WM_CLOSE. The app decides what closing means.
+    if msg == WM_CLOSE { return 0 }
+    User.def_window_proc(hwnd, msg, wparam, lparam)
+}
+
+/// `s` as UTF-16 with a closing NUL, for a `@ptr` text parameter.
+pub fn wide(s: str) -> Vec<u16> {
+    let out = std.utf16.utf8_to_utf16(s)
+    out.push(0)
+    out
+}
+
+/// Registers the window class every window here uses. Windows does not clear these windows before a
+/// paint, which would flash; `present` covers the whole window instead. False when Windows refuses it.
+pub fn register(class_name: str) -> bool needs { Kernel, User, Callbacks } {
+    // PER_MONITOR_AWARE_V2, or Windows would stretch the text on a scaled screen. This has no effect
+    // when the program's manifest already says so.
+    let _ = User.set_dpi_awareness(-4)
+    let name = wide(class_name)
+    // The class keeps this address, so the copy lives until the process ends.
+    let kept = Kernel.global_alloc(0, name.len() * 2)
+    if kept == 0 { return false }
+    let _ = Kernel.copy_wide(kept, name)
+    let arrow: u64 = 32512
+    let wc = WndClass {
+        wndproc: Callbacks.wndproc().raw()
+        instance: Kernel.get_module_handle(0)
+        cursor: User.load_cursor(0, arrow)
+        class_name: kept
+    }
+    User.register_class(wc) != 0
+}
+
+/// Opens a hidden, frameless window of a class made with `register`. Returns 0 on failure.
+pub fn open(class_name: str, title: str, ex_style: u32) -> u64 needs { Kernel, User } {
+    User.create_window(ex_style, wide(class_name), wide(title), STYLE_BARE, 0, 0, 0, 0, 0, 0, Kernel.get_module_handle(0), 0)
+}
+
+/// Whether another copy of the app already has a window of this class.
+pub fn is_running(class_name: str) -> bool needs { User } {
+    User.find_window(wide(class_name), 0) != 0
+}
+
+/// Whether a game, a full-screen video or a presentation covers the screen.
+pub fn screen_is_taken() -> bool needs { Shell } {
+    let state: u32 = 0
+    // QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE
+    Shell.user_state(mut state) == 0 && state >= 2 && state <= 4
+}
+
+/// Where the taskbar has room for text: the strip just left of the notification area.
+@derive(Copy, Eq, Show)
+pub struct TaskbarSlot { pub right: i32, pub top: i32, pub height: i32 }
+
+/// Finds the slot, or `.None` when Explorer is restarting or the taskbar is not at the bottom or top.
+pub fn taskbar_slot() -> Option<TaskbarSlot> needs { User } {
+    let bar = User.find_window(wide("Shell_TrayWnd"), 0)
+    if bar == 0 { return .None }
+    let tray = User.find_child(bar, 0, wide("TrayNotifyWnd"), 0)
+    let outer = Rect {}
+    let inner = Rect {}
+    if User.get_window_rect(bar, mut outer) == 0 || User.get_window_rect(tray, mut inner) == 0 { return .None }
+    if outer.right - outer.left < outer.bottom - outer.top { return .None }
+    .Some(TaskbarSlot { right: inner.left, top: outer.top, height: outer.bottom - outer.top })
+}

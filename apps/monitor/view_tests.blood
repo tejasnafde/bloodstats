@@ -1,0 +1,49 @@
+namespace monitor
+
+fn sample() -> Reading {
+    Reading { cpu: 123, ram: 614, ram_used: 5 * 1024 * 1024 * 1024, ram_total: 8 * 1024 * 1024 * 1024, gpu: .Some(40), down: 1300000, up: 2048, disk: .Some(20), disk_free: 90 * 1024 * 1024 * 1024 }
+}
+
+fn texts(shapes: [draw.Shape]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in shapes {
+        if s is .Text { text, .. } { out.push(text.clone()) }
+    }
+    out
+}
+
+/// Whether every shape lies inside a `w` by `h` window.
+fn inside(shapes: [draw.Shape], w: i32, h: i32) -> bool {
+    for s in shapes {
+        let fits = match s {
+            .Fill { x, y, w: sw, h: sh, .. } => x >= 0 && y >= 0 && x + sw <= w && y + sh <= h
+            .Text { x, y, w: sw, size, .. } => x >= 0 && y >= 0 && x + sw <= w && y + size <= h
+        }
+        if !fits { return false }
+    }
+    true
+}
+
+test "the strip shows every reading" {
+    let shown = texts(strip(sample(), 48, 96, theme(true)))
+    assert shown == ["12%", "CPU", "61%", "RAM", "4%", "GPU", "1.2M in", "2.0K out"]
+}
+
+test "a missing sensor shows a dash" {
+    let shown = texts(strip(Reading { gpu: .None, ..sample() }, 48, 96, theme(true)))
+    assert shown[4] == "-"
+}
+
+test "the strip and popup fit their windows at every scale" {
+    let trends = Trends.new()
+    for _ in 0..80 { trends.push(Reading { cpu: 1000, down: 999999999, ..sample() }) }
+    for dpi in [96u32, 120, 144, 192] {
+        assert inside(strip(sample(), draw.px(48, dpi), dpi, theme(false)), draw.px(STRIP_WIDTH, dpi), draw.px(48, dpi))
+        assert inside(popup(sample(), trends, dpi, theme(false)), draw.px(POPUP_WIDTH, dpi), draw.px(POPUP_HEIGHT, dpi))
+    }
+}
+
+test "the popup names every sensor" {
+    let shown = texts(popup(sample(), Trends.new(), 96, theme(true)))
+    assert shown == ["CPU", "12%", "Memory", "5.0 GB of 8.0 GB", "GPU", "4%", "Network", "1.2M/s in, 2.0K/s out", "Disk", "2%, 90 GB free"]
+}

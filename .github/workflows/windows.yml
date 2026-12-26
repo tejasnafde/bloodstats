@@ -1,0 +1,87 @@
+# Builds the apps on Windows, runs them, and measures the monitor.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.23
+  # The digest of that release's SHA256SUMS.txt, and of its installer script.
+  BLOOD_SUMS_SHA256: 94ebc7de3960f5c4b0279d58216e9520788a4a682a566a12838d08e8ea55ffbb
+  BLOOD_INSTALLER_SHA256: 68054b2c7d02595580bd62ad697130fba586b082cade2b52a941c9aac8bab69a
+
+jobs:
+  build:
+    # This image has Clang, lld-link, the C++ build tools and a Windows 11 SDK.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        run: |
+          $script = "$env:RUNNER_TEMP\install.ps1"
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile $script
+          if ((Get-FileHash $script).Hash -ne $env:BLOOD_INSTALLER_SHA256) { throw 'The Blood installer changed' }
+          & $script -Version $env:BLOOD_VERSION -ExpectedSha256 $env:BLOOD_SUMS_SHA256 -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
+
+      - name: Check and test
+        run: |
+          blood check; if ($LASTEXITCODE) { exit 1 }
+          blood test; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Compare the Win32 declarations with the Windows headers
+        run: |
+          bash tools/fetch-reference.sh
+          python tools/check-win32.py reference/mingw-w64/mingw-w64-headers clang++
+          exit $LASTEXITCODE
+
+      - name: Build
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          foreach ($app in @(@('monitor.main', 'bloodstats'), @('sensor_probe.main', 'sensor-probe'))) {
+            blood build $app[0] -o "out\$($app[1]).exe"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          # VCRUNTIME140.dll here means the program needs Microsoft's C++ runtime installed.
+          foreach ($exe in Get-ChildItem out\*.exe) {
+            "$($exe.Name): $($exe.Length) bytes"
+            llvm-readobj --coff-imports $exe.FullName | Select-String 'Name:'
+          }
+
+      - name: Read the sensors
+        run: |
+          out\sensor-probe.exe
+          exit $LASTEXITCODE
+
+      - name: Run and measure the monitor
+        run: tools\smoke.ps1 -Exe out\bloodstats.exe -Screenshot out\screen.png
+
+      - name: Add the licences
+        if: always()
+        run: Copy-Item LICENSE, THIRD-PARTY.md out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bloodstats
+          path: out
+          retention-days: 14

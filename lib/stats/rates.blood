@@ -1,0 +1,41 @@
+/// Turns the ever-growing counters Windows keeps into percentages and rates.
+/// Shares are permille (0 to 1000) so the display can choose its own rounding.
+namespace stats
+
+/// Total CPU time since boot in 100 ns units, as `GetSystemTimes` gives it: `kernel` includes `idle`.
+@derive(Copy, Eq, Show)
+pub struct CpuTimes { pub idle: u64, pub kernel: u64, pub user: u64 }
+
+/// `part` of `whole` in permille, at most 1000. Zero when `whole` is zero.
+pub fn permille(part: u64, whole: u64) -> u32 {
+    if whole == 0 { return 0 }
+    if part >= whole { return 1000 }
+    // Dividing first when `part` is huge keeps the multiplication in range.
+    let scaled = if part > std.u64.MAX / 1000 { part / (whole / 1000) } else { part * 1000 / whole }
+    std.num.min(scaled, 1000).to_u32()
+}
+
+/// How much a counter grew. Zero when it went backwards: a device was reset or removed.
+pub fn growth(before: u64, now: u64) -> u64 {
+    if now > before { now - before } else { 0 }
+}
+
+/// The share of CPU time spent working between two readings.
+pub fn cpu_busy(before: CpuTimes, now: CpuTimes) -> u32 {
+    let total = growth(before.kernel, now.kernel) + growth(before.user, now.user)
+    let idle = std.num.min(growth(before.idle, now.idle), total)
+    permille(total - idle, total)
+}
+
+/// Units per second for a counter that moved from `before` to `now` in `elapsed_ms`.
+pub fn per_second(before: u64, now: u64, elapsed_ms: u64) -> u64 {
+    if elapsed_ms == 0 { return 0 }
+    let grown = growth(before, now)
+    if grown > std.u64.MAX / 1000 { return grown / elapsed_ms * 1000 }
+    grown * 1000 / elapsed_ms
+}
+
+/// The share of time a disk was working, from its idle time over `elapsed`, both in the same unit.
+pub fn disk_busy(idle_before: u64, idle_now: u64, elapsed: u64) -> u32 {
+    permille(elapsed - std.num.min(growth(idle_before, idle_now), elapsed), elapsed)
+}

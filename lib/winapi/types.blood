@@ -1,0 +1,106 @@
+/// Win32 structs, laid out as the x64 Windows headers lay them out. Pointers and handles are `u64`.
+/// `tools/check-layouts.sh` compares every size and offset with a C compiler's view of the headers.
+namespace winapi
+
+@repr(C)
+@derive(Copy)
+pub struct Point { pub x: i32 = 0, pub y: i32 = 0 }
+
+@repr(C)
+@derive(Copy)
+pub struct Rect { pub left: i32 = 0, pub top: i32 = 0, pub right: i32 = 0, pub bottom: i32 = 0 }
+
+/// `MSG`, 48 bytes.
+@repr(C)
+@derive(Copy)
+pub struct Msg {
+    pub hwnd: u64 = 0
+    pub message: u32 = 0
+    pub wparam: u64 = 0
+    pub lparam: i64 = 0
+    pub time: u32 = 0
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub private: u32 = 0
+}
+
+/// `WNDCLASSEXW`, 80 bytes.
+@repr(C)
+pub struct WndClass {
+    pub size: u32 = 80
+    pub style: u32 = 0
+    pub wndproc: u64
+    pub class_extra: i32 = 0
+    pub window_extra: i32 = 0
+    pub instance: u64
+    pub icon: u64 = 0
+    pub cursor: u64 = 0
+    pub background: u64 = 0
+    pub menu_name: u64 = 0
+    pub class_name: u64
+    pub small_icon: u64 = 0
+}
+
+/// `NOTIFYICONDATAW`, 976 bytes.
+@repr(C)
+pub struct NotifyIcon {
+    pub size: u32
+    pub hwnd: u64
+    pub id: u32
+    pub flags: u32
+    pub callback_message: u32
+    pub icon: u64
+    pub tip: [u16; 128]
+    pub state: u32
+    pub state_mask: u32
+    pub info: [u16; 256]
+    pub version: u32
+    pub info_title: [u16; 64]
+    pub info_flags: u32
+    pub guid: [u32; 4]
+    pub balloon_icon: u64
+}
+
+/// `ICONINFO`, 32 bytes.
+@repr(C)
+@derive(Copy)
+pub struct IconInfo {
+    pub is_icon: i32 = 1
+    pub hot_x: u32 = 0
+    pub hot_y: u32 = 0
+    pub mask: u64
+    pub color: u64
+}
+
+/// `MEMORYSTATUSEX`, 64 bytes.
+@repr(C)
+@derive(Copy)
+pub struct MemoryStatus {
+    pub size: u32 = 64
+    pub load: u32 = 0
+    pub total: u64 = 0
+    pub available: u64 = 0
+    pub total_page_file: u64 = 0
+    pub available_page_file: u64 = 0
+    pub total_virtual: u64 = 0
+    pub available_virtual: u64 = 0
+    pub available_extended: u64 = 0
+}
+
+/// `DISK_PERFORMANCE`, 88 bytes. Times are in 100 ns units.
+@repr(C)
+@derive(Copy)
+pub struct DiskPerformance {
+    pub bytes_read: u64 = 0
+    pub bytes_written: u64 = 0
+    pub read_time: u64 = 0
+    pub write_time: u64 = 0
+    pub idle_time: u64 = 0
+    pub read_count: u32 = 0
+    pub write_count: u32 = 0
+    pub queue_depth: u32 = 0
+    pub split_count: u32 = 0
+    pub query_time: u64 = 0
+    pub device_number: u32 = 0
+    pub manager_name: [u16; 8] = [0u16; 8]
+}

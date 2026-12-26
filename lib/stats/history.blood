@@ -1,0 +1,32 @@
+/// The last readings of one value, for the small graphs in the popup.
+namespace stats
+
+pub const HISTORY: u64 = 60
+
+/// A ring of the last `HISTORY` readings. It never allocates.
+pub struct History {
+    priv values: [u64; 60]
+    priv next: u64
+    priv count: u64
+}
+
+pub fn History.new() -> History { History { values: [0u64; 60], next: 0, count: 0 } }
+
+pub fn History.len(h: History) -> u64 { h.count }
+
+pub fn History.push(mut h: History, value: u64) {
+    h.values[h.next] = value
+    h.next = (h.next + 1) % HISTORY
+    h.count = std.num.min(h.count + 1, HISTORY)
+}
+
+/// Reading `i`, where 0 is the oldest one kept.
+pub fn History.at(h: History, i: u64) -> u64 requires i < h.count {
+    h.values[(h.next + HISTORY - h.count + i) % HISTORY]
+}
+
+pub fn History.largest(h: History) -> u64 {
+    let top: u64 = 0
+    for i in 0..h.count { top = std.num.max(top, h.at(i)) }
+    top
+}
