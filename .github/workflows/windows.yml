@@ -17,8 +17,8 @@ concurrency:
 
 env:
   BLOOD_VERSION: 0.0.23
-  # The digest of that release's SHA256SUMS.txt, and of its installer script.
-  BLOOD_SUMS_SHA256: 94ebc7de3960f5c4b0279d58216e9520788a4a682a566a12838d08e8ea55ffbb
+  # The digests of that release's Windows archive and of its installer script.
+  BLOOD_ARCHIVE_SHA256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
   BLOOD_INSTALLER_SHA256: 68054b2c7d02595580bd62ad697130fba586b082cade2b52a941c9aac8bab69a
 
 jobs:
@@ -39,7 +39,7 @@ jobs:
           $script = "$env:RUNNER_TEMP\install.ps1"
           Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile $script
           if ((Get-FileHash $script).Hash -ne $env:BLOOD_INSTALLER_SHA256) { throw 'The Blood installer changed' }
-          & $script -Version $env:BLOOD_VERSION -ExpectedSha256 $env:BLOOD_SUMS_SHA256 -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+          & $script -Version $env:BLOOD_VERSION -ExpectedSha256 $env:BLOOD_ARCHIVE_SHA256 -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
           "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
           'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
 
