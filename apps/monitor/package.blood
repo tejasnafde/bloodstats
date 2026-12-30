@@ -1,7 +1,7 @@
 /// Bloodstats: CPU, memory, GPU, network and disk beside the taskbar clock.
 Package {
     name: "monitor"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "monitor.main"
     caps: []
     deps: [

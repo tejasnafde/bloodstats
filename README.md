@@ -30,7 +30,6 @@ For every change, Windows Server 2025 in CI runs the unit tests, compares the Wi
 
 **Known limits:**
 
-- Only the letters and digits of the strip take clicks. A click between them goes to the taskbar behind.
 - On a narrow screen, or with many apps open, the strip covers taskbar buttons.
 
 ## What it reads

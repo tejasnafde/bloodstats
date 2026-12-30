@@ -13,11 +13,14 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public struct Rect { public int Left, Top, Right, Bottom; }
+public struct Pt { public int X, Y; }
 public static class Win {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Pt point);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr process, uint kind);
 }
 '@
@@ -46,6 +49,22 @@ $after = Measure-App
 $before, $after | Format-Table | Out-String | Write-Host
 $cpuPercent = ($after.CpuMs - $before.CpuMs) / ($Seconds * 10)
 Write-Host ('CPU: {0:N3}% of one core' -f $cpuPercent)
+
+# Every part of the strip takes clicks, not only its letters.
+$at = New-Object Rect
+if (-not [Win]::IsWindowVisible($strip) -or -not [Win]::GetWindowRect($strip, [ref]$at)) { throw 'The strip is not on the screen' }
+$points = 0; $hits = 0
+for ($y = $at.Top + 1; $y -lt $at.Bottom; $y += 3) {
+    for ($x = $at.Left + 1; $x -lt $at.Right; $x += 3) {
+        $point = New-Object Pt; $point.X = $x; $point.Y = $y
+        $owner = [uint32]0
+        $null = [Win]::GetWindowThreadProcessId([Win]::WindowFromPoint($point), [ref]$owner)
+        $points++
+        if ($owner -eq $app.Id) { $hits++ }
+    }
+}
+Write-Host "Clicks: $hits of $points points on the strip"
+if ($points -eq 0 -or $hits -ne $points) { throw 'Part of the strip does not take clicks' }
 
 # A click on the strip opens the popup, and a second one closes it.
 $popup = [Win]::FindWindow('Bloodstats', 'Bloodstats details')
