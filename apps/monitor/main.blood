@@ -11,6 +11,8 @@ bundle Windows = { winapi.Kernel, winapi.User, winapi.Gdi, winapi.Shell, winapi.
 
 struct App {
     strip: u64
+    /// Sits right behind the strip and takes the clicks that fall between its letters.
+    backing: u64
     popup: u64
     popup_open: bool
     /// When the popup last closed itself, in milliseconds since boot.
@@ -34,13 +36,17 @@ pub fn main() -> u8 {
 
 fn run() -> u8 needs { Windows, std.Unsafe } {
     let strip = winapi.open(NAME, "Bloodstats", winapi.EX_OVERLAY)
+    let backing = winapi.open(NAME, "Bloodstats clicks", winapi.EX_OVERLAY)
     let popup = winapi.open(NAME, "Bloodstats details", winapi.EX_PANEL)
-    if strip == 0 || popup == 0 { return 3 }
+    if strip == 0 || backing == 0 || popup == 0 { return 3 }
+    // LWA_ALPHA. Windows sends clicks through see-through pixels, but not through this: 1 of 255 is
+    // too faint to see.
+    let _ = winapi.User.set_layered(backing, 0, 1, 2)
     // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
     let round: u32 = 2
     let _ = winapi.Dwm.set_attribute(popup, 33, mut round, 4)
     let explorer_restarted = winapi.User.register_message(winapi.wide("TaskbarCreated"))
-    let app = App { strip, popup, popup_open: false, popup_left_at: 0, icon: 0, icon_bars: (-1, -1), dark: true, sampler: Sampler.start(), reading: Reading {}, trends: Trends.new() }
+    let app = App { strip, backing, popup, popup_open: false, popup_left_at: 0, icon: 0, icon_bars: (-1, -1), dark: true, sampler: Sampler.start(), reading: Reading {}, trends: Trends.new() }
     app.follow_theme()
     app.tick()
     app.show_icon(winapi.NIM_ADD)
@@ -56,12 +62,13 @@ fn run() -> u8 needs { Windows, std.Unsafe } {
             let event = msg.lparam.to_u64().to_u32()
             if event == winapi.WM_LBUTTONUP { app.toggle_popup() }
             if event == winapi.WM_RBUTTONUP { app.menu() }
-        } else if kind == winapi.WM_LBUTTONUP && msg.hwnd == strip {
+        } else if kind == winapi.WM_LBUTTONUP && (msg.hwnd == strip || msg.hwnd == backing) {
             app.toggle_popup()
-        } else if kind == winapi.WM_RBUTTONUP && msg.hwnd == strip {
+        } else if kind == winapi.WM_RBUTTONUP && (msg.hwnd == strip || msg.hwnd == backing) {
             app.menu()
         } else if kind == winapi.RELAY + winapi.WM_PAINT {
-            if msg.hwnd == strip { app.draw_strip() } else { app.draw_popup() }
+            if msg.hwnd == strip { app.draw_strip() }
+            if msg.hwnd == popup { app.draw_popup() }
         } else if kind == winapi.RELAY + winapi.WM_ACTIVATE && msg.hwnd == popup && msg.wparam & 0xFFFF == 0 {
             if app.popup_open {
                 app.close_popup()
@@ -89,7 +96,7 @@ fn run() -> u8 needs { Windows, std.Unsafe } {
 fn App.tick(mut a: App) needs { Windows, std.Unsafe } {
     // Nobody can see the strip behind a game, so leave the machine to the game.
     if winapi.screen_is_taken() {
-        let _ = winapi.User.show_window(a.strip, 0)
+        a.hide_strip()
         return
     }
     a.reading = a.sampler.read(a.popup_open)
@@ -110,12 +117,18 @@ fn App.follow_theme(mut a: App) needs { winapi.User, winapi.Registry } {
 /// moves when icons appear and comes to the front when it is clicked.
 fn App.place_strip(a: App) needs { winapi.User, winapi.Gdi } {
     let .Some(slot) = winapi.taskbar_slot() else {
-        let _ = winapi.User.show_window(a.strip, 0)
+        a.hide_strip()
         return
     }
     let w = draw.px(STRIP_WIDTH, winapi.User.dpi_for_window(a.strip))
     let _ = winapi.User.set_window_pos(a.strip, winapi.TOPMOST, slot.right - w, slot.top, w, slot.height, winapi.SHOW_QUIETLY)
+    let _ = winapi.User.set_window_pos(a.backing, a.strip.to_i64(), slot.right - w, slot.top, w, slot.height, winapi.SHOW_QUIETLY)
     a.draw_strip()
+}
+
+fn App.hide_strip(a: App) needs { winapi.User } {
+    let _ = winapi.User.show_window(a.strip, 0)
+    let _ = winapi.User.show_window(a.backing, 0)
 }
 
 fn App.draw_strip(a: App) needs { winapi.User, winapi.Gdi } {
