@@ -1,0 +1,40 @@
+name: Bug
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Add the steps to repeat it. Check a screenshot for private things before you add it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Bloodstats version or commit
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R and run winver.
+      placeholder: Windows 11 25H2, build 26200
+    validations:
+      required: true
+  - type: input
+    id: screens
+    attributes:
+      label: Number of screens
+      placeholder: "2"
+    validations:
+      required: true
+  - type: input
+    id: scale
+    attributes:
+      label: Display scale of each screen
+      description: Settings, System, Display, Scale.
+      placeholder: 100% and 125%
+    validations:
+      required: true
